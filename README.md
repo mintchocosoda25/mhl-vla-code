@@ -13,7 +13,7 @@ VLA-Corrector와 VoLo(VoLoAgent)를 붙인 실험의 코드
 | `recovery/` | 실제 로봇 실행, 분석, 영상 제작 코드 | 없음 | 전부 직접 작성 |
 
 
-## 1. 실제 로봇을 돌리기 위해 만든 것 / 고친 것
+## 실제 로봇을 돌리기 위해 만든 것 / 고친 것
 
 ### 새로 만든 코드 (`recovery/`)
 
@@ -28,12 +28,11 @@ VLA-Corrector와 VoLo(VoLoAgent)를 붙인 실험의 코드
 | `extract_corrector_cache.py` | VLA-Corrector 학습 데이터 뽑기. 원본 대신 사용 (4번 참고) |
 
 
-
 ### VoLoAgent에서 고친 것
 
 - Claude 모델 연결 추가 (`vlm_orchestrator/vlm/claude_backend.py` 새 파일, `strategies/subgoal_base.py`에서 호출). 
 - VLM 답변 길이 한도 512 → 2048 (`strategies/subgoal.py`)
-- 판단 프롬프트는 원본 그대로입니다.
+- 판단 프롬프트는 원본 그대로
 
 
 ### VLA-Corrector 학습
