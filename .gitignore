@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.egg-info/
+# data, models and results stay on the lab machine
+outputs/
+robot_data/

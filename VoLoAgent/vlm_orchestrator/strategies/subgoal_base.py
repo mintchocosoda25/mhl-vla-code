@@ -619,6 +619,11 @@ class SubgoalBaseStrategy(OrchestrationStrategy):
         *max_tokens* overrides the default ``config.vlm_max_tokens``
         for calls that need more room (e.g. recycle with many subgoals).
         """
+        # Local addition: Claude models go through the Anthropic SDK instead of the OpenAI-compatible client.
+        from vlm_orchestrator.vlm.claude_backend import claude_chat, is_claude
+        if is_claude(self.config.vlm_model):
+            return claude_chat(self.config.vlm_model, system_prompt, user_content, max_tokens or self.config.vlm_max_tokens)
+
         from vlm_orchestrator.vlm import chat_create
         response = chat_create(
             self.client,

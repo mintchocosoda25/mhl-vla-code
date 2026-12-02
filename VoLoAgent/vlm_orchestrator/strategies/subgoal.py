@@ -126,7 +126,7 @@ class SubgoalConfig:
 
     vlm_model: str = "YOUR_VLM_MODEL"
     vlm_temperature: float = 0.0
-    vlm_max_tokens: int = 512
+    vlm_max_tokens: int = 2048  # was 512; Qwen3-VL 8B needs room for its reasoning before the JSON answer
     vlm_base_url: str | None = None
     vlm_api_key: str | None = None
 
