@@ -51,6 +51,7 @@ export RECOVERY_DATA_ROOT=/home/mhl/leisaac     # 연구실 컴퓨터
 | `robot_common.py` | 두 실행 프로그램이 같이 쓰는 로봇 처리: 카메라 끊김 복구, 시작 자세 이동, 실행 녹화, 스텝 기록 |
 | `volo/robot_client.py` | VoLo와 연결해 로봇을 움직이는 프로그램. VLM 판단에 따라 정지 또는 재시도 |
 | `volo/smolvla_server.py` | SmolVLA를 VoLo가 쓰는 통신 규격(openpi websocket)으로 내보내는 서버 |
+| `extract_corrector_cache.py` | VLA-Corrector 학습 데이터 뽑기. 원본 대신 사용 (4번 참고) |
 
 VLA-Corrector 저장소에는 시뮬레이터 평가 코드만 있고 실제 로봇용 실행 코드가 없어서,
 같은 스텝별 계산을 실제 로봇 제어 루프로 옮긴 것이 `run_corrector_robot.py`입니다.
@@ -125,3 +126,20 @@ python recovery/volo/robot_client.py --go-start --stop-when-done --stop-on-failu
 11/26 실험에서는 `--fixed-task` 때문에 VoLo가 바꾼 문장이 정책에 전달되지 않았습니다.
 VoLo가 로봇에 준 영향은 실패/완료 판단 때 정지시키는 것뿐입니다.
 `robot_client.py`의 재시도(`--max-retries`)는 VoLo 판단에 `recover` 항목이 있을 때만 동작합니다. 이 저장소의 VoLo는 그 항목을 보내지 않으므로 재시도는 실행되지 않으며, 실제 로봇 실험에서도 실행되지 않았습니다.
+
+## 4. VLA-Corrector 학습
+
+학습 코드는 VLA-Corrector 원본(`vla-corrector/src/siglip_dynamics/train.py`)을 고치지 않고 썼습니다.
+학습 데이터(화면 특징과 동작)를 뽑는 단계만 원본 `siglip_dynamics/extract.py` 대신 `recovery/extract_corrector_cache.py`를 썼습니다.
+원본이 우리 환경과 두 가지가 맞지 않았기 때문입니다.
+
+- 원본은 카메라를 최대 2대만 처리합니다. 우리는 3대(top, rack, right_wrist)입니다.
+- 원본은 동작 값을 q01/q99로 정규화합니다. SmolVLA가 실행 중에 쓰는 값은 평균/표준편차로 정규화되어 있어, 그대로 쓰면 학습과 실행이 어긋납니다.
+
+```bash
+conda activate lerobot_recovery
+python recovery/extract_corrector_cache.py --dataset-root <시연 데이터> --repo-id <이름> \
+    --policy-path <모델 경로>/compat_lerobot051 --out outputs/corrector/cache_73ep
+```
+
+실험에 쓴 Corrector 설정: MLP, 예측 간격 k=10 스텝, 30 epoch, 코사인 손실, 시연 73개.
