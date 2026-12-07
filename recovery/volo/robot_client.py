@@ -44,6 +44,7 @@ from lerobot.utils.robot_utils import precise_sleep  # noqa: E402
 WIRE = {"top": "observation/exterior_image_1_left", "right_wrist": "observation/wrist_image_left", "rack": "observation/rack_image"}
 HOLD_AT_START_STEPS = 15          # after going back to the start pose on a retry, stay there 0.5 s
 STALE_IMAGE_MS = 200              # after waiting longer than this for VoLo, read the cameras again
+STALE_PLAN_MS = 1000              # after waiting longer than this (a VLM check), the chunk is from the old image: ask again
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -105,8 +106,11 @@ class VoLoSession:
         self.events = []                    # plan / instruction / vlm_check / retry / flush, saved in events.json
         self.instruction = None             # sentence VoLo currently sends to the policy
         self.subgoal_idx = None             # VoLo's current subgoal
+        self.subgoals = None                # VoLo's current subgoal list (changes when VoLo re-plans)
         self.n_subgoals = 1
+        self.n_subgoals_checked = 1         # length of the list that the verdict of the current reply is about
         self.last_check = None              # last verdict that was new
+        self.last_check_key = None          # (attempt, VoLo's check counter) of that verdict
         self.attempt = 0                    # number of retries done
         self.expect_plan = True             # the next reply with a subgoal list is the plan of a new episode
         self.wait_total_s = 0.0             # time spent waiting for VoLo
@@ -126,7 +130,8 @@ class VoLoSession:
         """Send the observation, wait for the reply (VoLo may run a VLM check inside).  Returns (reply, wait in ms)."""
         msg = {"prompt": self.a.task, "__episode_id": f"robot-{self.stamp}-try{self.attempt}", "__step": self.t,
                "observation/state": state, **{WIRE[c]: np.ascontiguousarray(obs[c]) for c in rc.CAMS}}
-        ts = time.perf_counter(); self.ws.send(codec.packb(msg)); reply = text_keys(codec.unpackb(self.ws.recv()))
+        left_s = max(0.1, self.a.max_wall_s - (time.perf_counter() - self.t_start))      # --max-wall-s also limits this wait
+        ts = time.perf_counter(); self.ws.send(codec.packb(msg)); reply = text_keys(codec.unpackb(self.ws.recv(timeout=left_s)))
         wait_ms = (time.perf_counter() - ts) * 1e3; self.wait_total_s += wait_ms / 1e3
         return reply, wait_ms
 
@@ -135,25 +140,34 @@ class VoLoSession:
         self.plan.extend(acts[: self.a.n_action_steps])
 
     def _note_plan_and_instruction(self, reply):
-        """Log the subgoal list of a new episode and every change of the instruction."""
-        if reply.get("orchestrator_subgoals") is not None and self.expect_plan:
-            self.expect_plan = False
+        """Log the subgoal list (new episode, or changed by a re-plan) and every change of the instruction."""
+        self.n_subgoals_checked = self.n_subgoals       # a verdict in this reply was made before any re-plan in it
+        if reply.get("orchestrator_subgoals") is not None:
             subgoals = decode_subgoals(reply["orchestrator_subgoals"])
-            self.n_subgoals = max(1, len(subgoals)); self.log_event("plan", subgoals=subgoals)
+            if self.expect_plan or subgoals != self.subgoals:
+                self.log_event("plan", subgoals=subgoals)
+                if self.expect_plan: self.n_subgoals_checked = max(1, len(subgoals))
+            self.expect_plan = False; self.subgoals = subgoals; self.n_subgoals = max(1, len(subgoals))
         new = text(reply.get("orchestrator_instruction")) or self.a.task
         if new != self.instruction: self.instruction = new; self.log_event("instruction", text=new)
 
     def _fresh_check(self, reply, wait_ms):
         """The VLM verdict of this reply if it is a new one, else None.
 
-        VoLo repeats its last verdict on every reply, so a verdict counts as new only when its content
-        changed or the request took long enough for a VLM call.
+        VoLo repeats its last verdict on every reply.  It also sends the number of the request in which that
+        verdict was made (orchestrator_vlm_check_step); the verdict is new only when that number is new.
         """
         chk = reply.get("orchestrator_vlm_check")
         if chk is None: return None
         chk = text_dict(text_keys(chk)); last = self.last_check
         from_before_retry = chk.get("check_step") is not None and last is not None and int(chk["check_step"]) <= int(last.get("check_step", -1))
-        if from_before_retry or not (chk != last or wait_ms > 1000): return None
+        if from_before_retry: return None
+        check_no = reply.get("orchestrator_vlm_check_step")
+        if check_no is not None:
+            key = (self.attempt, int(check_no))                 # VoLo counts from 0 again after a retry
+            if key == self.last_check_key: return None
+            self.last_check_key = key
+        elif not (chk != last or wait_ms > 1000): return None   # proxy without the number: content changed or a long wait
         self.last_check = chk; self.log_event("vlm_check", wait_s=round(wait_ms / 1e3, 1), **chk)
         return chk
 
@@ -175,7 +189,7 @@ class VoLoSession:
     def _stop_reason_generic(self, chk, checked_idx):
         """Original VoLo check, with --stop-when-done / --stop-on-failure.  Returns a stop reason or None."""
         a = self.a
-        if a.stop_when_done and chk.get("status") == "complete" and checked_idx is not None and int(checked_idx) >= self.n_subgoals - 1:
+        if a.stop_when_done and chk.get("status") == "complete" and checked_idx is not None and int(checked_idx) >= self.n_subgoals_checked - 1:
             return "VoLo: last subgoal complete"
         if a.stop_on_failure and not chk.get("recover") and chk.get("status") == "failure":
             return "VoLo: failure, " + str(chk.get("reason", ""))
@@ -260,6 +274,9 @@ def main():
                 if stop: stop_reason = stop; hold = True; break
                 if wait_ms > STALE_IMAGE_MS and not dry:        # the scene image is stale after a long wait
                     obs = robot.get_observation(); state = rc.read_state(obs)
+                    if wait_ms > STALE_PLAN_MS:                 # so is the chunk: VoLo made it from the image sent before the VLM check
+                        s.plan.clear(); stop, _, _ = s.refill(obs, state)
+                        if stop: stop_reason = stop; hold = True; break
                 t0 = time.perf_counter()
 
             # act and record
@@ -268,6 +285,8 @@ def main():
             if dataset is not None: rc.record_frame(dataset, obs, state, action, a.task, cam_keys)
             log.add(s.step_row(requested, wait_ms, checked, state, action)); s.t += 1
             if not dry: precise_sleep(max(0.0, 1.0 / a.fps - (time.perf_counter() - t0)))
+    except TimeoutError:
+        stop_reason = "wall-clock limit (no reply from VoLo)"; hold = True
     except KeyboardInterrupt:
         stop_reason = "stopped by user"; print("\nstopped by user")
     finally:

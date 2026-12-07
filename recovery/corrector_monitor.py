@@ -64,6 +64,10 @@ class CorrectorMonitor:
         self.alarms = 0
         print(f"corrector loaded: {corrector_path} | k={k} | threshold overrides={kw or 'none (paper defaults)'}")
 
+    def forget_predictions(self):
+        """Skill switch: predictions made for the old sentence's actions are not checked against the new skill."""
+        self.z_hist.clear(); self.pending.clear()
+
     def encode(self, t, batch):
         """Image features z_t of the current frame: tokens of all cameras, one after another."""
         with torch.no_grad():

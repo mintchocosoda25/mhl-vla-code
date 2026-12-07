@@ -48,6 +48,7 @@ class SkillSwitcher:
         self._pending = []                                    # Enter presses not handled yet
         self._hint = PoseHint(pose_hint_data) if not self.switch_at else None
         self._hint_time = 0.0
+        self._poll_enter(); self._pending.clear()             # Enter typed before the run started does not count
         print(f"\n[SKILL 1/3] {SKILL_TASKS[0]}\n  -> press Enter for the next skill (Enter after skill 3 ends the run)\n")
 
     @property

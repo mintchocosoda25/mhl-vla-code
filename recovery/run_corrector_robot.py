@@ -177,6 +177,7 @@ def main():
                 task = switcher.advance(t, round(elapsed(), 2), a.fps)
                 if task is None: break
                 a.task = task; plan.clear(); raw_plan.clear()
+                if monitor: monitor.forget_predictions()
 
             # observation
             obs = robot.get_observation(); state = rc.read_state(obs)
